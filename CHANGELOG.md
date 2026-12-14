@@ -47,7 +47,7 @@ All notable changes to this project are documented here. The project follows a
   subprocess handshake test that needs no credentials and never contacts
   Telegram.
 - README migration guide from `hermes-telegram-observer` v3.2 and a
-  `THIRD_PARTY_NOTICES.md` skeleton with license fields marked `TODO-VERIFY`.
+  `THIRD_PARTY_NOTICES.md` with licenses verified against upstream license files.
 
 ### Changed
 
