@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hermes-telegram": {
+      "command": "/path/to/venv/bin/hermes-telegram-mcp",
+      "args": [],
+      "env": {
+        "HERMES_TELEGRAM_MCP_CONFIG": "/path/to/config.env",
+        "HERMES_TELEGRAM_MCP_SESSION": "/path/to/telegram.session"
+      }
+    }
+  }
+}

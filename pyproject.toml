@@ -1,0 +1,76 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hermes-telegram-mcp"
+version = "0.1.0"
+description = "Read-mostly MCP bridge to allow-listed Telegram chats, using the Telegram API via Telethon"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+keywords = ["mcp", "telegram", "telethon", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Communications :: Chat",
+]
+dependencies = [
+    "mcp>=2,<3",
+    "telethon>=1.40,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[project.scripts]
+hermes-telegram-mcp = "hermes_telegram_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hermes_telegram_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/hermes_telegram_mcp",
+    "tests",
+    "examples",
+    "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hermes_telegram_mcp"]
+
+[tool.mypy]
+python_version = "3.10"
+packages = ["hermes_telegram_mcp"]
+ignore_missing_imports = true
