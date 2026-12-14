@@ -2,15 +2,18 @@
 
 The schemas are read from the registered MCP server, not from the source, so a
 rename or a changed default fails here even if the implementation still works.
+Both the default mode (disk-store tools hidden) and the store-enabled mode are
+covered.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from conftest import FAKE_CHAT_A, FakeMessage
 
-from hermes_telegram_mcp import server
+from hermes_telegram_mcp import config, server
 
 LEGACY_SCHEMAS: dict[str, dict[str, Any]] = {
     "list_hermes_telegram_chats": {},
@@ -36,7 +39,25 @@ EXT_SCHEMAS: dict[str, dict[str, Any]] = {
         "content_limit": 3500,
         "content_token": "",
     },
+    "read_hermes_telegram_markdown": {
+        "chat_id": None,
+        "message_id": None,
+        "index": 0,
+        "content_offset": 0,
+        "content_limit": 3500,
+        "content_token": "",
+        "errors_replace": False,
+    },
     "list_hermes_telegram_attachments": {"chat_id": None, "message_id": None},
+    "search_hermes_telegram_chat": {
+        "chat_id": None,
+        "query": None,
+        "limit": 20,
+        "hours": 0,
+    },
+}
+
+STORE_TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "save_hermes_telegram_attachment": {
         "chat_id": None,
         "message_id": None,
@@ -51,12 +72,6 @@ EXT_SCHEMAS: dict[str, dict[str, Any]] = {
         "content_limit": 3500,
         "content_token": "",
         "errors_replace": False,
-    },
-    "search_hermes_telegram_chat": {
-        "chat_id": None,
-        "query": None,
-        "limit": 20,
-        "hours": 0,
     },
 }
 
@@ -82,10 +97,21 @@ async def test_server_identity() -> None:
     assert "never read the Hermes state database" in mcp.instructions
 
 
-async def test_all_twelve_tools_registered() -> None:
+async def test_default_tools_registered_without_store_tools() -> None:
     tools = {tool.name: tool for tool in await server.build_server().list_tools()}
     assert set(tools) == set(LEGACY_SCHEMAS) | set(EXT_SCHEMAS)
-    assert len(tools) == 12
+    assert len(tools) == 11
+    assert "save_hermes_telegram_attachment" not in tools
+    assert "read_hermes_telegram_attachment_text" not in tools
+
+
+async def test_store_tools_registered_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(config.ENABLE_ATTACHMENT_STORE_ENV, "true")
+    tools = {tool.name: tool for tool in await server.build_server().list_tools()}
+    assert set(tools) == set(LEGACY_SCHEMAS) | set(EXT_SCHEMAS) | set(STORE_TOOL_SCHEMAS)
+    assert len(tools) == 13
 
 
 async def test_legacy_schema_defaults_and_required_fields() -> None:
@@ -101,6 +127,18 @@ async def test_legacy_schema_defaults_and_required_fields() -> None:
 async def test_new_schema_defaults_and_required_fields() -> None:
     tools = {tool.name: tool for tool in await server.build_server().list_tools()}
     for name, expected in EXT_SCHEMAS.items():
+        schema = tools[name].input_schema
+        assert _defaults(schema) == expected, name
+        required = set(schema.get("required", []))
+        assert required == {param for param, default in expected.items() if default is None}, name
+
+
+async def test_store_schema_defaults_and_required_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(config.ENABLE_ATTACHMENT_STORE_ENV, "true")
+    tools = {tool.name: tool for tool in await server.build_server().list_tools()}
+    for name, expected in STORE_TOOL_SCHEMAS.items():
         schema = tools[name].input_schema
         assert _defaults(schema) == expected, name
         required = set(schema.get("required", []))

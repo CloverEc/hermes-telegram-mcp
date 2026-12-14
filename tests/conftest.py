@@ -31,6 +31,9 @@ def isolated_legacy_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         config, "legacy_session_path", lambda: tmp_path / "legacy" / "telegram.session"
     )
+    # Also keep server tool registration isolated from any developer config.
+    monkeypatch.setenv(config.CONFIG_ENV, str(tmp_path / "no-such-config.env"))
+    monkeypatch.delenv(config.ENABLE_ATTACHMENT_STORE_ENV, raising=False)
 
 
 class FakeButton:
@@ -89,6 +92,7 @@ class FakeTelegram:
         self.call_delay = 0.0
         self.entity_calls: list[int] = []
         self.download_calls: list[int] = []
+        self.download_chunk_size: int | None = None
         self.next_message_id = 9000
 
     def entity(self, peer_id: int) -> Any:
@@ -196,7 +200,12 @@ class FakeClient:
             with open(file, "wb") as handle:
                 handle.write(payload)
             return file
-        file.write(payload)
+        chunk_size = self.fake.download_chunk_size
+        if chunk_size:
+            for start in range(0, len(payload), chunk_size):
+                file.write(payload[start : start + chunk_size])
+        else:
+            file.write(payload)
         return file
 
 
@@ -235,6 +244,7 @@ def build_settings(tmp_path: Path, **overrides: Any) -> config.BridgeSettings:
         "call_timeout_s": 30.0,
         "attachment_ttl_hours": 24,
         "attachment_store_max_bytes": 64 * 1024 * 1024,
+        "enable_attachment_store": False,
     }
     values.update(overrides)
     return config.BridgeSettings(**values)

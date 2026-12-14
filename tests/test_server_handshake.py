@@ -23,14 +23,21 @@ EXPECTED_TOOLS = [
     "prepare_send",
     "preview_hermes_prompt",
     "read_all_hermes_telegram_chats",
-    "read_hermes_telegram_attachment_text",
     "read_hermes_telegram_chat",
+    "read_hermes_telegram_markdown",
     "read_hermes_telegram_message",
-    "save_hermes_telegram_attachment",
     "search_hermes_telegram_chat",
     "send_confirmed",
     "send_prompt_to_hermes",
 ]
+
+EXPECTED_STORE_TOOLS = sorted(
+    EXPECTED_TOOLS
+    + [
+        "read_hermes_telegram_attachment_text",
+        "save_hermes_telegram_attachment",
+    ]
+)
 
 
 @contextlib.asynccontextmanager
@@ -121,11 +128,25 @@ async def test_prepare_and_confirm_over_the_wire(
     assert len(fake.sent) == 1
 
 
+async def test_store_tools_listed_when_enabled(
+    bridge: core.Bridge, monkeypatch
+) -> None:
+    from hermes_telegram_mcp import config
+
+    monkeypatch.setenv(config.ENABLE_ATTACHMENT_STORE_ENV, "true")
+    async with connected_session() as session:
+        listing = await session.list_tools()
+        assert sorted(tool.name for tool in listing.tools) == EXPECTED_STORE_TOOLS
+
+
 async def test_attachment_and_search_over_the_wire(
-    bridge: core.Bridge, fake
+    bridge: core.Bridge, fake, monkeypatch
 ) -> None:
     from conftest import make_document
 
+    from hermes_telegram_mcp import config
+
+    monkeypatch.setenv(config.ENABLE_ATTACHMENT_STORE_ENV, "true")
     fake.add(
         FAKE_CHAT_A,
         FakeMessage(
@@ -154,6 +175,16 @@ async def test_attachment_and_search_over_the_wire(
         assert listing["attachments"][0]["allowed"] is True
         assert listing["attachments"][0]["reason"] is None
 
+        markdown = payload_of(
+            await session.call_tool(
+                "read_hermes_telegram_markdown",
+                {"chat_id": FAKE_CHAT_A, "message_id": 1},
+            )
+        )
+        assert markdown["text"] == "deploy notes"
+        assert markdown["trust"] == "untrusted"
+        assert markdown["untrusted_content"] is True
+
         saved = payload_of(
             await session.call_tool(
                 "save_hermes_telegram_attachment",
@@ -181,6 +212,14 @@ async def test_attachment_and_search_over_the_wire(
         )
         assert found["count"] == 1
         assert found["messages"][0]["message_id"] == 1
+
+
+async def test_store_tools_absent_in_default_wire_listing(bridge: core.Bridge) -> None:
+    async with connected_session() as session:
+        listing = await session.list_tools()
+        names = {tool.name for tool in listing.tools}
+        assert "save_hermes_telegram_attachment" not in names
+        assert "read_hermes_telegram_attachment_text" not in names
 
 
 async def test_unknown_chat_error_over_the_wire(bridge: core.Bridge, fake) -> None:

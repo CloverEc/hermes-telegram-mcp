@@ -6,7 +6,7 @@ import argparse
 
 from mcp.server.mcpserver import MCPServer
 
-from . import __version__, compat_tools, ext_tools
+from . import __version__, compat_tools, config, ext_tools
 
 SERVER_NAME = "hermes-telegram"
 
@@ -33,7 +33,9 @@ def build_server() -> MCPServer:
         instructions=INSTRUCTIONS,
     )
     compat_tools.register(mcp)
-    ext_tools.register(mcp)
+    ext_tools.register(
+        mcp, enable_attachment_store=config.attachment_store_enabled()
+    )
     return mcp
 
 
