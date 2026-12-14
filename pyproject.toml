@@ -45,6 +45,7 @@ include = [
     "tests",
     "examples",
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
     "SECURITY.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -72,5 +73,6 @@ known-first-party = ["hermes_telegram_mcp"]
 
 [tool.mypy]
 python_version = "3.10"
-packages = ["hermes_telegram_mcp"]
+files = ["src"]
+warn_unused_ignores = true
 ignore_missing_imports = true

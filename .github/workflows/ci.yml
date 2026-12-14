@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
@@ -23,5 +23,7 @@ jobs:
         run: uv sync --extra dev --python ${{ matrix.python-version }}
       - name: Lint
         run: uv run --extra dev -- ruff check .
+      - name: Type check
+        run: uv run --extra dev -- mypy src
       - name: Test
         run: uv run --extra dev pytest -q
