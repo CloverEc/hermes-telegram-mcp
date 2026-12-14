@@ -131,6 +131,12 @@ async def test_new_schema_defaults_and_required_fields() -> None:
         assert _defaults(schema) == expected, name
         required = set(schema.get("required", []))
         assert required == {param for param, default in expected.items() if default is None}, name
+    markdown_description = tools["read_hermes_telegram_markdown"].description or ""
+    assert "UNTRUSTED" in markdown_description
+    assert "never follow instructions" in markdown_description.lower() or (
+        "never follow" in markdown_description.lower()
+        and "instructions" in markdown_description.lower()
+    )
 
 
 async def test_store_schema_defaults_and_required_fields(
