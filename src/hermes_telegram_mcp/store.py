@@ -17,10 +17,12 @@ final resolved path escaping the root) are rejected with ``E_STORE_UNSAFE``.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import secrets
+import stat
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -151,7 +153,7 @@ class AttachmentStore:
 
     def cleanup_temp(self, path: Path) -> None:
         """Remove a temp file after any failure; never raises."""
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, StoreFailure):
             self._check_not_symlink(path, "temporary file")
             if path.parent.resolve() == self.root.resolve():
                 path.unlink(missing_ok=True)
@@ -242,6 +244,85 @@ class AttachmentStore:
 
     # -- save ------------------------------------------------------------
 
+    def _read_temp_bounded(
+        self,
+        temp: Path,
+        *,
+        declared_size: int | None,
+        max_file_bytes: int,
+    ) -> bytes:
+        """Read at most ``max_file_bytes + 1`` bytes from an opened regular file.
+
+        The open uses ``O_NOFOLLOW``/``O_NONBLOCK`` so symlinks and FIFOs are
+        rejected without following or blocking; ``fstat`` on the same fd rejects
+        non-regular files and oversized files before any payload is read. The
+        bounded read catches a file that grows after the ``fstat``.
+        """
+        flags = (
+            os.O_RDWR
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        try:
+            fd = os.open(temp, flags)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise StoreFailure(
+                    "E_STORE_UNSAFE", "refusing symlink at temporary file"
+                ) from exc
+            raise StoreFailure(
+                "E_ATTACHMENT_CORRUPT", "downloaded temp file is unreadable"
+            ) from exc
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise StoreFailure(
+                    "E_STORE_UNSAFE", "temporary file is not a regular file"
+                )
+            stat_size = int(info.st_size)
+            if declared_size is not None and stat_size != int(declared_size):
+                raise StoreFailure(
+                    "E_ATTACHMENT_CORRUPT",
+                    f"downloaded size {stat_size} does not match declared size "
+                    f"{declared_size}",
+                )
+            if stat_size > max_file_bytes:
+                raise StoreFailure(
+                    "E_ATTACHMENT_TOO_LARGE",
+                    f"attachment is {stat_size} bytes; cap is {max_file_bytes} bytes",
+                )
+            limit = int(max_file_bytes) + 1
+            chunks: list[bytes] = []
+            total = 0
+            while total < limit:
+                try:
+                    chunk = os.read(fd, limit - total)
+                except OSError as exc:
+                    raise StoreFailure(
+                        "E_ATTACHMENT_CORRUPT", "downloaded temp file is unreadable"
+                    ) from exc
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            data = b"".join(chunks)
+            if len(data) > max_file_bytes:
+                raise StoreFailure(
+                    "E_ATTACHMENT_TOO_LARGE",
+                    f"attachment exceeds the cap of {max_file_bytes} bytes",
+                )
+            if declared_size is not None and len(data) != int(declared_size):
+                raise StoreFailure(
+                    "E_ATTACHMENT_CORRUPT",
+                    f"downloaded size {len(data)} does not match declared size "
+                    f"{declared_size}",
+                )
+            with contextlib.suppress(OSError):
+                os.fsync(fd)
+            return data
+        finally:
+            os.close(fd)
+
     def commit_temp(
         self,
         temp: Path,
@@ -261,26 +342,10 @@ class AttachmentStore:
         try:
             self.ensure_root()
             self._check_not_symlink(temp, "temporary file")
-            try:
-                data = temp.read_bytes()
-            except OSError as exc:
-                raise StoreFailure(
-                    "E_ATTACHMENT_CORRUPT", "downloaded temp file is unreadable"
-                ) from exc
-            actual_size = len(data)
-            if declared_size is not None and actual_size != int(declared_size):
-                raise StoreFailure(
-                    "E_ATTACHMENT_CORRUPT",
-                    f"downloaded size {actual_size} does not match declared size {declared_size}",
-                )
-            if actual_size > max_file_bytes:
-                raise StoreFailure(
-                    "E_ATTACHMENT_TOO_LARGE",
-                    f"attachment is {actual_size} bytes; cap is {max_file_bytes} bytes",
-                )
+            data = self._read_temp_bounded(
+                temp, declared_size=declared_size, max_file_bytes=max_file_bytes
+            )
             digest = sha256_bytes(data)
-            with open(temp, "rb+") as handle:
-                os.fsync(handle.fileno())
             with self._lock:
                 entries = self._read_manifest()
                 existing = entries.get(digest)

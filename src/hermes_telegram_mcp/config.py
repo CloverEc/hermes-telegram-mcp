@@ -21,6 +21,11 @@ LEGACY_APP_NAME = "hermes-telegram-observer"
 
 CONFIG_ENV = "HERMES_TELEGRAM_MCP_CONFIG"
 SESSION_ENV = "HERMES_TELEGRAM_MCP_SESSION"
+ENABLE_ATTACHMENT_STORE_ENV = "HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE"
+CHAT_REQUIRED_MESSAGE = (
+    "chat_id is required when multiple chats are configured; "
+    "call list_hermes_telegram_chats"
+)
 
 MAX_TEXT = 3500  # Conservative bound below Telegram's 4096 UTF-16-unit limit
 MAX_CHATS = 20
@@ -55,6 +60,7 @@ ALLOWED_KEYS = frozenset(
         "HERMES_ATTACHMENT_DIR",
         "HERMES_ATTACHMENT_TTL_HOURS",
         "HERMES_ATTACHMENT_STORE_MAX_BYTES",
+        "HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE",
     }
 )
 
@@ -79,6 +85,7 @@ class BridgeSettings:
     call_timeout_s: float = DEFAULT_CALL_TIMEOUT_S
     attachment_ttl_hours: int = DEFAULT_ATTACHMENT_TTL_HOURS
     attachment_store_max_bytes: int = DEFAULT_ATTACHMENT_STORE_MAX_BYTES
+    enable_attachment_store: bool = False
 
     def can_send(self, chat_id: int) -> bool:
         """Return True only when the chat is explicitly cleared for sending.
@@ -171,7 +178,7 @@ def resolve_session_path(env: dict[str, str] | None = None) -> Path:
 
 
 def parse_bool(value: str | None) -> bool:
-    return bool(value) and value.strip().lower() in _TRUTHY
+    return value is not None and value.strip().lower() in _TRUTHY
 
 
 def read_config_file(path: Path) -> dict[str, str]:
@@ -300,6 +307,23 @@ def parse_attachment_store_max_bytes(conf: dict[str, str]) -> int:
     )
 
 
+def attachment_store_enabled(
+    environ: dict[str, str] | None = None,
+    config_path: Path | None = None,
+) -> bool:
+    """Return whether the optional disk-store tools should be registered.
+
+    This reads only the raw config key (file plus environment) and never
+    validates credentials or the session file, so MCP initialize/list_tools
+    stay lazy and work without Telegram access. Failures fail closed.
+    """
+    try:
+        conf = settings(config_path=config_path, environ=environ)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return parse_bool(conf.get(ENABLE_ATTACHMENT_STORE_ENV))
+
+
 def check_session_file(path: Path) -> None:
     """Require an existing, owner-only Telethon session file."""
     if not path.is_file():
@@ -346,6 +370,7 @@ def load_settings(
         call_timeout_s=parse_call_timeout_s(conf),
         attachment_ttl_hours=parse_attachment_ttl_hours(conf),
         attachment_store_max_bytes=parse_attachment_store_max_bytes(conf),
+        enable_attachment_store=parse_bool(conf.get(ENABLE_ATTACHMENT_STORE_ENV)),
     )
 
 

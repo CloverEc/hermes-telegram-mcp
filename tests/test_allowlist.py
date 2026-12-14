@@ -95,3 +95,62 @@ def test_env_allowlist_is_read_from_environment(tmp_path, monkeypatch) -> None:
         config.settings(config_path=config_file, environ={"HERMES_CHAT_IDS": str(FAKE_CHAT_B)})
     )
     assert parsed == (FAKE_CHAT_B,)
+
+
+async def _expect_chat_required(awaitable, code_message: str) -> None:
+    with pytest.raises(core.ToolFailure) as excinfo:
+        await awaitable
+    assert excinfo.value.code == "E_CHAT_REQUIRED"
+    assert excinfo.value.message == code_message
+    assert str(FAKE_CHAT_A) not in excinfo.value.message
+    assert str(FAKE_CHAT_B) not in excinfo.value.message
+
+
+async def test_zero_chat_id_with_multiple_chats_is_chat_required_in_new_tools(
+    bridge: core.Bridge, fake, settings_box
+) -> None:
+    settings_box.replace(chat_ids=(FAKE_CHAT_A, FAKE_CHAT_B))
+    message = config.CHAT_REQUIRED_MESSAGE
+    assert message == (
+        "chat_id is required when multiple chats are configured; "
+        "call list_hermes_telegram_chats"
+    )
+    await _expect_chat_required(bridge.read_message(0, 1), message)
+    await _expect_chat_required(bridge.read_markdown(0, 1), message)
+    await _expect_chat_required(bridge.list_attachments(0, 1), message)
+    await _expect_chat_required(bridge.save_attachment(0, 1), message)
+    await _expect_chat_required(bridge.search(0, "hello"), message)
+    await _expect_chat_required(bridge.prepare_send("hi", 0), message)
+    await _expect_chat_required(
+        bridge.read_attachment_text(chat_id=0, message_id=1), message
+    )
+    assert fake.entity_calls == []
+    assert fake.get_messages_calls == []
+    assert fake.download_calls == []
+    assert fake.sent == []
+
+
+async def test_legacy_tools_keep_value_error_for_zero_chat_id(
+    bridge: core.Bridge, fake, settings_box
+) -> None:
+    settings_box.replace(chat_ids=(FAKE_CHAT_A, FAKE_CHAT_B))
+    with pytest.raises(ValueError, match="Multiple chats configured") as excinfo:
+        await bridge.recent(chat_id=0)
+    assert str(FAKE_CHAT_A) not in str(excinfo.value)
+    assert str(FAKE_CHAT_B) not in str(excinfo.value)
+    with pytest.raises(ValueError, match="Multiple chats configured"):
+        await bridge.send("hello", chat_id=0)
+    assert fake.entity_calls == []
+    assert fake.sent == []
+
+
+async def test_single_chat_still_defaults_for_new_and_legacy_tools(
+    bridge: core.Bridge, fake, settings_box
+) -> None:
+    settings_box.replace(chat_ids=(FAKE_CHAT_A,))
+    fake.add(FAKE_CHAT_A, FakeMessage(1, text="only chat"))
+    legacy = await bridge.recent(chat_id=0)
+    assert legacy["chat_id"] == FAKE_CHAT_A
+    modern = await bridge.read_message(0, 1)
+    assert modern["chat_id"] == FAKE_CHAT_A
+    assert modern["text"] == "only chat"

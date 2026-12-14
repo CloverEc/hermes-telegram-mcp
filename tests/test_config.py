@@ -235,3 +235,32 @@ def test_env_overrides_file(tmp_path: Path) -> None:
     assert loaded.api_hash == "env-value"
     assert loaded.allow_send is True
     assert loaded.send_chat_ids == (1000000001,)
+
+
+def test_attachment_store_flag_defaults_off_and_parses(tmp_path: Path) -> None:
+    assert config.attachment_store_enabled(environ={}) is False
+    cfg = write_config(
+        tmp_path / "config.env",
+        "TG_API_ID=123456\nTG_API_HASH=h\nHERMES_CHAT_IDS=1000000001\n"
+        "HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE=true\n",
+    )
+    assert config.attachment_store_enabled(environ={config.CONFIG_ENV: str(cfg)}) is True
+
+    loaded = config.load_settings(
+        config_path=cfg,
+        environ={},
+        check_session=False,
+    )
+    assert loaded.enable_attachment_store is True
+
+    cfg_off = write_config(
+        tmp_path / "off.env",
+        "TG_API_ID=123456\nTG_API_HASH=h\nHERMES_CHAT_IDS=1000000001\n",
+    )
+    assert config.attachment_store_enabled(environ={config.CONFIG_ENV: str(cfg_off)}) is False
+    loaded_off = config.load_settings(
+        config_path=cfg_off,
+        environ={},
+        check_session=False,
+    )
+    assert loaded_off.enable_attachment_store is False
