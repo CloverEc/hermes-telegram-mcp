@@ -1,0 +1,17 @@
+*.env
+!examples/config.example.env
+*.session
+*.session-journal
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.DS_Store
