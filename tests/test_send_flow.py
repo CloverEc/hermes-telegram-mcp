@@ -82,14 +82,48 @@ async def test_confirmed_send_preserves_reply_to(
     assert fake.sent[-1]["kwargs"]["reply_to"] == 55
 
 
-async def test_token_tampering_rejected(bridge: core.Bridge, fake, settings_box) -> None:
+_B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def _tamper(token: str, where: str) -> str:
+    """Return a token whose DECODED bytes differ (never a base64 alias).
+
+    The last char of an unpadded 32-byte signature carries only 4 payload bits,
+    so chars sharing ``index >> 2`` decode identically; a naive last-char swap
+    is a no-op ~1/16 of the time. Always pick a char from a different group.
+    """
+    payload, signature = token.split(".")
+    if where == "payload_first":
+        payload = _B64URL[(_B64URL.index(payload[0]) + 1) % 64] + payload[1:]
+    elif where == "signature_first":
+        signature = _B64URL[(_B64URL.index(signature[0]) + 1) % 64] + signature[1:]
+    else:
+        last = _B64URL.index(signature[-1])
+        signature = signature[:-1] + _B64URL[(last + 4) % 64]
+    return f"{payload}.{signature}"
+
+
+@pytest.mark.parametrize("where", ["payload_first", "signature_first", "signature_last"])
+async def test_token_tampering_rejected(bridge: core.Bridge, fake, settings_box, where) -> None:
     settings_box.replace(allow_send=True)
     token = (await bridge.prepare_send("hello", FAKE_CHAT_A))["token"]
-    replacement = "A" if token[-1] != "A" else "B"
+    tampered = _tamper(token, where)
+    assert tampered != token
     with pytest.raises(core.ToolFailure) as excinfo:
-        await bridge.send_confirmed(token[:-1] + replacement)
+        await bridge.send_confirmed(tampered)
     assert excinfo.value.code == "invalid_token"
     assert fake.sent == []
+
+
+def test_tamper_helper_always_changes_decoded_signature() -> None:
+    import base64
+    import os
+
+    for _ in range(2000):
+        sig = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        tok = f"AAAA.{sig}"
+        bad = _tamper(tok, "signature_last").split(".")[1]
+        assert base64.urlsafe_b64decode(bad + "=") != base64.urlsafe_b64decode(sig + "=")
 
 
 async def test_token_expiry(bridge: core.Bridge, fake, settings_box) -> None:
