@@ -65,6 +65,11 @@ installations should use the new paths.
 | `HERMES_ATTACHMENT_TTL_HOURS` | 24 | Saved-attachment retention. |
 | `HERMES_ATTACHMENT_STORE_MAX_BYTES` | 67108864 (64 MiB) | Total store cap; oldest manifest-tracked files are evicted first. |
 | `HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE` | `false` | Explicit opt-in: registers the disk-store tools `save_hermes_telegram_attachment` and `read_hermes_telegram_attachment_text`. When false they are not registered and the default tool list is smaller. |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` | `on` | Bounded memory-only snapshot cache for paged Markdown/TXT reads; `off` restores stateless per-page re-download. Never writes to disk. Owner decision point (see design note): default ON because it is memory-only and bounded; alternative default OFF. |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_TTL_S` | 120 | Snapshot cache TTL in seconds (monotonic clock); hard maximum 900. |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_BYTES` | 8388608 (8 MiB) | Total snapshot cache byte cap; hard maximum 64 MiB. Larger attachments bypass the cache. |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_ENTRIES` | 4 | Snapshot cache entry cap (LRU eviction); hard maximum 32. |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_DOWNLOADS` | 2 | Global concurrent attachment download limit; hard maximum 8. |
 | `HERMES_TELEGRAM_MCP_CONFIG`, `HERMES_TELEGRAM_MCP_SESSION` | XDG defaults | Explicit file locations. |
 
 See `examples/config.example.env` and
@@ -119,7 +124,7 @@ Additive:
 | `prepare_send(text, chat_id, reply_to_message_id=0)` | Validate and issue a single-use send token. |
 | `send_confirmed(token)` | Send the prepared message. |
 | `read_hermes_telegram_message(chat_id, message_id, content_offset=0, content_limit=3500, content_token="")` | Full body of ONE message, paged by Unicode code points, plus attachment metadata. |
-| `read_hermes_telegram_markdown(chat_id, message_id, index=0, content_offset=0, content_limit=3500, content_token="", errors_replace=False)` | Primary attachment path: download ONE allowed `.md`/`.markdown`/`.txt` file into memory only (bounded, never disk) and return its text in code-point pages with sha256 and a content version token. Each page call re-downloads; the token detects changes (`E_CONTENT_STALE`). |
+| `read_hermes_telegram_markdown(chat_id, message_id, index=0, content_offset=0, content_limit=3500, content_token="", errors_replace=False)` | Primary attachment path: download ONE allowed `.md`/`.markdown`/`.txt` file into memory only (bounded, never disk) and return its text in code-point pages with sha256 and a content version token. A bounded memory-only snapshot cache keyed by Telegram metadata (`document.id`/`edit_date`) lets successive pages reuse one download when enabled (default); `off` re-downloads each page. The token detects changes (`E_CONTENT_STALE`). |
 | `list_hermes_telegram_attachments(chat_id, message_id)` | Attachment metadata only (`index`, sanitized `file_name`, `mime`, `ext`, `size_bytes`, `allowed`, `reason`). Downloads nothing. Always registered. |
 | `save_hermes_telegram_attachment(chat_id, message_id, index=0)` | Optional disk store (only registered when `HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE=true`). Download one allowed original into the fixed store; returns `attachment_id` (sha256), `sha256`, `size_bytes`, `file_name`, `saved`, `expires_utc`. Never returns contents. |
 | `read_hermes_telegram_attachment_text(attachment_id="", chat_id=0, message_id=0, index=0, content_offset=0, content_limit=3500, content_token="", errors_replace=False)` | Optional disk store (same opt-in). Page the saved original's text after sha256 verification. |
@@ -188,8 +193,24 @@ is the default, string-only path:
   `file_name`, `mime`, `trust: "untrusted"`, `untrusted_content: true`,
   `total_chars`, `next_content_offset`, `complete` and `content_token`.
 - `content_token` binds `(chat_id, message_id, index, edit_date, sha256)`.
-  Each page call re-downloads the attachment (stateless, bounded by the cap);
-  an edit, replacement or size change between pages yields `E_CONTENT_STALE`.
+  Staleness detection rests on Telegram metadata (`document.id` and
+  `message.edit_date`) checked by the one metadata `get_messages` call every
+  page already performs, rather than re-hashing downloaded bytes on every page.
+  An edit, replacement (including same-name/same-size replacement with a new
+  document id), delete, removed attachment or allow-list change between pages
+  yields `E_CONTENT_STALE`/`E_NOT_FOUND`/`E_ATTACHMENT_MISSING`/`E_FORBIDDEN`.
+- Snapshot cache: with `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE=on` (default), the
+  decoded sanitized text is kept in a bounded, memory-only, per-settings LRU
+  cache with TTL and total-byte/entry caps (defaults 120 s, 8 MiB, 4 entries).
+  The first page of a consistent snapshot is downloaded once (`snapshot:
+  "miss"`), later pages reuse it (`snapshot: "hit"`), and cache-off or
+  uncacheable oversized/document-id-less attachments use the stateless path
+  (`snapshot: "bypass"`). Responses stay additive: existing fields are
+  unchanged plus `snapshot`. The residual assumption that Telegram keeps
+  document bytes immutable for a given `document.id` is **UNVERIFIED** against
+  live Telegram until a separately authorized staging test. See
+  `docs/design/issue-2-markdown-snapshot-cache.md` and the
+  **SYNTHETIC / fake API** benchmark in `docs/benchmarks/issue-2-fake-api.md`.
 - Paging shares the same code-point offsets, byte budget, zero-progress
   `E_CONTENT_BUDGET` and timeout semantics as `read_hermes_telegram_message`
   through the shared `fit_content` helper.
