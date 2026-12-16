@@ -10,6 +10,7 @@ are checked for names, defaults and required fields.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -72,6 +73,7 @@ async def _handshake(
         env[config.ENABLE_ATTACHMENT_STORE_ENV] = "true"
     else:
         env.pop(config.ENABLE_ATTACHMENT_STORE_ENV, None)
+    env.pop(config.MARKDOWN_CACHE_ENV, None)
     existing_pythonpath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = (
         str(guard_dir)
@@ -113,3 +115,37 @@ async def test_stdio_handshake_default_mode(tmp_path: Path) -> None:
 async def test_stdio_handshake_store_enabled_mode(tmp_path: Path) -> None:
     expected = {**LEGACY_SCHEMAS, **EXT_SCHEMAS, **STORE_TOOL_SCHEMAS}
     await _handshake(tmp_path, True, expected)
+
+
+def test_subprocess_env_unset_keeps_markdown_cache_off(tmp_path: Path) -> None:
+    cfg = _write_config(tmp_path)
+    session_path = tmp_path / "placeholder.session"
+    session_path.write_bytes(b"fake-session-placeholder")
+    session_path.chmod(0o600)
+    guard_dir, audit_log = _write_network_guard(tmp_path)
+    env = dict(os.environ)
+    env[config.CONFIG_ENV] = str(cfg)
+    env[config.SESSION_ENV] = str(session_path)
+    env.pop(config.MARKDOWN_CACHE_ENV, None)
+    env["HERMES_TEST_AUDIT_LOG"] = str(audit_log)
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        str(guard_dir)
+        if not existing_pythonpath
+        else str(guard_dir) + os.pathsep + existing_pythonpath
+    )
+    code = (
+        "from hermes_telegram_mcp import config; "
+        "print(config.load_settings().markdown_cache_enabled)"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.strip() == "False"
+    assert not audit_log.exists()

@@ -104,7 +104,7 @@ class BridgeSettings:
     attachment_ttl_hours: int = DEFAULT_ATTACHMENT_TTL_HOURS
     attachment_store_max_bytes: int = DEFAULT_ATTACHMENT_STORE_MAX_BYTES
     enable_attachment_store: bool = False
-    markdown_cache_enabled: bool = True
+    markdown_cache_enabled: bool = False
     markdown_cache_ttl_s: int = DEFAULT_MARKDOWN_CACHE_TTL_S
     markdown_cache_max_bytes: int = DEFAULT_MARKDOWN_CACHE_MAX_BYTES
     markdown_cache_max_entries: int = DEFAULT_MARKDOWN_CACHE_MAX_ENTRIES
@@ -331,11 +331,13 @@ def parse_attachment_store_max_bytes(conf: dict[str, str]) -> int:
 
 
 def parse_markdown_cache_enabled(conf: dict[str, str]) -> bool:
-    """Default ON: bounded, memory-only. Explicit off values disable caching."""
-    raw = conf.get(MARKDOWN_CACHE_ENV)
-    if raw is None or not str(raw).strip():
-        return True
-    return parse_bool(raw)
+    """Opt-in snapshot cache: default OFF (fail-closed).
+
+    Unset, empty, whitespace-only, false-like (``off``/``false``/``0``/``no``)
+    and any invalid value leave the cache OFF. It turns ON only for an explicit
+    truthy value (``1``/``true``/``yes``/``on``).
+    """
+    return parse_bool(conf.get(MARKDOWN_CACHE_ENV))
 
 
 def parse_markdown_cache_ttl_s(conf: dict[str, str]) -> int:

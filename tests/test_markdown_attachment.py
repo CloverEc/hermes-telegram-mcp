@@ -100,8 +100,9 @@ async def test_markdown_read_is_memory_only_and_writes_no_files(
 
 
 async def test_japanese_emoji_zwj_gapless_reassembly(
-    bridge: core.Bridge, fake
+    bridge: core.Bridge, fake, settings_box
 ) -> None:
+    settings_box.replace(markdown_cache_enabled=True)
     body = JAPANESE * 20
     payload = body.encode("utf-8")
     add_markdown(fake, MSG, payload, file_name="ノート.md")

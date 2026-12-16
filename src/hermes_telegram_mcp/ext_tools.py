@@ -135,9 +135,12 @@ def register(mcp: MCPServer, *, enable_attachment_store: bool = False) -> None:
         trust="untrusted", untrusted_content=true, total_chars,
         next_content_offset, complete and content_token. Paging uses the same
         Unicode code-point offsets, byte budget and content_token rules as
-        read_hermes_telegram_message. A short-lived, bounded in-memory snapshot
-        (keyed by Telegram document metadata) avoids re-downloading on every
-        page; if unavailable the call falls back to a fresh bounded download.
+        read_hermes_telegram_message. Stateless by default: each page re-downloads
+        the attachment into bounded memory and re-hashes the bytes (response field
+        snapshot="bypass"). Setting HERMES_TELEGRAM_MCP_MARKDOWN_CACHE=on opts in
+        to a short-lived, bounded in-memory snapshot (keyed by Telegram document
+        metadata) that avoids re-downloading on every page (snapshot="miss"/"hit",
+        or "bypass" if unavailable); it never writes to disk.
         The content_token binds chat, message,
         index, edit date and raw sha256 so any change yields E_CONTENT_STALE.
 

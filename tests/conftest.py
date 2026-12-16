@@ -348,7 +348,6 @@ def build_settings(tmp_path: Path, **overrides: Any) -> config.BridgeSettings:
         "attachment_ttl_hours": 24,
         "attachment_store_max_bytes": 64 * 1024 * 1024,
         "enable_attachment_store": False,
-        "markdown_cache_enabled": True,
     }
     values.update(overrides)
     return config.BridgeSettings(**values)
