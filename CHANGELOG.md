@@ -25,13 +25,18 @@ All notable changes to this project are documented here. The project follows a
   verifies size and UTF-8, strips control characters, and pages text with the
   shared `fit_content` rules plus a sha256/edit-date content version token.
   Each page call previously re-downloaded into memory; the token detects
-  mid-pagination changes (`E_CONTENT_STALE`). Issue #2 adds a bounded,
-  memory-only, per-settings snapshot cache (default `on`, `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE=off`
-  restores per-page re-download): every page still does one metadata
-  `get_messages`, and unchanged snapshots keyed by document id/edit_date/size
-  are downloaded once; responses add `snapshot: "hit"|"miss"|"bypass"`. Staleness
-  rests on Telegram metadata (document bytes immutable per document id is
-  UNVERIFIED live).
+  mid-pagination changes (`E_CONTENT_STALE`). Issue #2 adds an opt-in bounded,
+  memory-only, per-settings snapshot cache, **default OFF (owner decision)**:
+  unset behaves as before (per-page re-download plus byte re-hash, additive
+  `snapshot: "bypass"`), and only explicit `on`/`true`/`yes`/`1` enables it
+  (invalid values fail closed to OFF). When enabled every page still does one
+  metadata `get_messages`, and unchanged snapshots keyed by document
+  id/edit_date/size are downloaded once; responses add
+  `snapshot: "hit"|"miss"|"bypass"`. In ON mode staleness rests on Telegram
+  metadata (document bytes immutable per document id is UNVERIFIED live). ON
+  should be enabled only after a separately authorized staging test; rollback
+  by unsetting or setting `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE=off`, or reverting
+  the PR.
 - Optional disk attachment store: `save_hermes_telegram_attachment` and
   `read_hermes_telegram_attachment_text` are registered only when
   `HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE=true` (default false, so the

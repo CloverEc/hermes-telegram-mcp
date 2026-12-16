@@ -1,9 +1,12 @@
 # Issue #2 design note: Markdown/TXT snapshot cache
 
-Status: implemented behind `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` (default `on`),
-memory-only and bounded. This note records the design decision and the
-**UNVERIFIED** assumptions that require a separately authorized read-only
-staging test against live Telegram.
+Status: implemented as **default OFF / opt-in** behind
+`HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` (owner decision recorded; ON only for an
+explicit truthy `on`/`true`/`yes`/`1`, any other value including invalid ones
+fails closed to OFF), memory-only and bounded. With the variable unset the tool
+behaves as before: stateless per-page re-download and byte re-hash. This note
+records the design decision and the **UNVERIFIED** assumptions that require a
+separately authorized read-only staging test against live Telegram.
 
 ## Problem
 
@@ -66,11 +69,11 @@ a new `snapshot` field reports `"hit"`, `"miss"` or `"bypass"`.
 
 ## Limits and eviction
 
-Configuration (`on|off`, default `on`):
+Configuration (`off|on`, default `off`; ON only for explicit `on`/`true`/`yes`/`1`, invalid => OFF):
 
 | Knob | Default | Hard maximum / range |
 | --- | --- | --- |
-| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` | `on` | `on` / `off` |
+| `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` | `off` | `on` / `off` (fail-closed) |
 | `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_TTL_S` | 120 s | 900 s (minimum 1) |
 | `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_BYTES` | 8 MiB | 64 MiB (0 disables caching) |
 | `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_ENTRIES` | 4 | 32 (0 disables caching) |
@@ -85,20 +88,23 @@ cancellations, timeouts and size-cap aborts leave no partial cache entries.
 A global semaphore bounds concurrent attachment downloads. Server shutdown via
 the MCP lifespan hook clears the cache and cancels in-flight downloads.
 
-## Owner decision point: default ON vs default OFF
+## Owner decision: default OFF / opt-in
 
-The cache is **default ON** because it is memory-only, bounded by TTL, byte cap
-and entry cap, and preserves the no-disk privacy property. This default is an
-explicit owner decision point for the PR. The reviewed alternative is **default
-OFF**: the flag stays implemented, and `HERMES_TELEGRAM_MCP_MARKDOWN_CACHE=on`
-would opt into the snapshot cache while the default would re-download per page
-with per-page re-hashing (the previous behaviour). The owner should confirm
-which default ships before release.
+The owner decision is recorded: the cache ships **default OFF** so that
+unsetting the flag changes nothing relative to the previous release (per-page
+re-download plus byte re-hash, additive `snapshot: "bypass"`). The snapshot
+cache remains fully implemented and is enabled only by an explicit truthy
+`HERMES_TELEGRAM_MCP_MARKDOWN_CACHE` (`on`/`true`/`yes`/`1`); unset, empty,
+whitespace, false-like and invalid values leave it OFF (fail-closed). ON is
+**UNVERIFIED** against live Telegram and should be enabled only after a
+separately authorized read-only staging test. Rollback: unset the variable or
+set it to `off`, or revert the PR.
 
 ## Benchmarks
 
 `scripts/bench_markdown_paging.py` produces a synthetic offline fake-API
-comparison (cache OFF vs ON) for 1 KiB, 10 KiB, 100 KiB and near-cap bodies at
+comparison (`default OFF (stateless)` vs `explicit ON (cache)`) for 1 KiB,
+10 KiB, 100 KiB and near-cap bodies at
 a 3500 code-point page limit: download calls, transferred bytes, `get_messages`
 calls, response bytes, wall latency, and peak memory (`tracemalloc` peak plus a
 process-wide `resource.getrusage` `ru_maxrss` note). Output:
