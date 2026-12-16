@@ -1294,7 +1294,8 @@ class Bridge:
                 status = "bypass"
 
         if snapshot is None:
-            assert cache is not None and key is not None
+            if cache is None or key is None:
+                raise ToolFailure("E_INTERNAL", "snapshot cache invariant violated")
             cache_key = key
             download_message = message
             download_entry = entry
