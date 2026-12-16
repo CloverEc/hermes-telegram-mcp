@@ -29,8 +29,8 @@ def test_benchmark_quick_writes_synthetic_table(tmp_path: Path) -> None:
     text = output.read_text(encoding="utf-8")
     assert "SYNTHETIC / FAKE API" in text
     assert "NOT live Telegram" in text
-    assert "| 10 KiB | OFF | 3 | 3 |" in text
-    assert "| 10 KiB | ON | 3 | 1 |" in text
+    assert "| 10 KiB | default OFF (stateless) | 3 | 3 |" in text
+    assert "| 10 KiB | explicit ON (cache) | 3 | 1 |" in text
     assert "get_messages calls" in text
     assert "Bytes transferred" in text
     assert "Peak memory" in text

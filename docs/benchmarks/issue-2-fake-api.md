@@ -13,36 +13,39 @@
   default attachment cap `1048576` bytes = 1 MiB), ASCII Markdown body.
 - Page limit: 3500 code points; each page call still performs one
   fake `get_messages(ids=message_id)` metadata request.
-- Cache ON vs OFF uses identical fake payloads and settings; every scenario
-  starts with a fresh Bridge/cache; pages are drained gaplessly until complete.
+- `default OFF (stateless)` vs `explicit ON (cache)` uses identical fake
+  payloads and settings; every scenario starts with a fresh Bridge/cache;
+  pages are drained gaplessly until complete.
 - `Bytes transferred` counts attachment bytes passed to the fake download sink;
   `Response bytes` is the sum of UTF-8 JSON sizes of all returned pages.
 - `Wall` includes fake processing only (not Telegram latency).
 - Peak memory is `tracemalloc` peak allocated during the measured drain
   (started after payload creation; Python allocations only).
 - Process-wide `resource.getrusage(RUSAGE_SELF).ru_maxrss` at end:
-  `114,114,560` (platform-dependent unit: bytes on macOS, KiB on Linux);
+  `218,038,272` (platform-dependent unit: bytes on macOS, KiB on Linux);
   it is a high-water mark for the whole process, not per row.
-- Cache ON `snapshot` statuses: first page `miss`, later pages `hit`.
+- `explicit ON (cache)` `snapshot` statuses: first page `miss`, later pages
+  `hit`; `default OFF (stateless)` reports `bypass` on every page.
 
 ## Results
 
-| Size | Cache | Pages | download_media calls | Bytes transferred | get_messages calls | Response bytes | Wall (ms) | Peak memory (tracemalloc KiB) |
+| Size | Mode | Pages | download_media calls | Bytes transferred | get_messages calls | Response bytes | Wall (ms) | Peak memory (tracemalloc KiB) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| 1 KiB | OFF | 1 | 1 | 1,024 | 1 | 1,950 | 1.1 | 20.7 |
-| 1 KiB | ON | 1 | 1 | 1,024 | 1 | 1,948 | 1.5 | 24.8 |
-| 10 KiB | OFF | 3 | 3 | 30,720 | 3 | 13,259 | 5.5 | 132.7 |
-| 10 KiB | ON | 3 | 1 | 10,240 | 3 | 13,251 | 3.5 | 126.3 |
-| 100 KiB | OFF | 30 | 30 | 3,072,000 | 30 | 132,814 | 309.9 | 1336.7 |
-| 100 KiB | ON | 30 | 1 | 102,400 | 30 | 132,725 | 25.0 | 1192.6 |
-| near-cap (cap - 1 KiB) | OFF | 300 | 300 | 314,265,600 | 300 | 1,353,714 | 33754.8 | 12823.0 |
-| near-cap (cap - 1 KiB) | ON | 300 | 1 | 1,047,552 | 300 | 1,352,815 | 297.1 | 11332.2 |
+| 1 KiB | default OFF (stateless) | 1 | 1 | 1,024 | 1 | 1,927 | 0.7 | 20.7 |
+| 1 KiB | explicit ON (cache) | 1 | 1 | 1,024 | 1 | 1,948 | 1.3 | 24.8 |
+| 10 KiB | default OFF (stateless) | 3 | 3 | 30,720 | 3 | 13,190 | 4.6 | 132.7 |
+| 10 KiB | explicit ON (cache) | 3 | 1 | 10,240 | 3 | 13,251 | 2.7 | 126.3 |
+| 100 KiB | default OFF (stateless) | 30 | 30 | 3,072,000 | 30 | 132,124 | 417.0 | 1336.4 |
+| 100 KiB | explicit ON (cache) | 30 | 1 | 102,400 | 30 | 132,725 | 32.1 | 1192.6 |
+| near-cap (cap - 1 KiB) | default OFF (stateless) | 300 | 300 | 314,265,600 | 300 | 1,346,814 | 41434.3 | 12822.2 |
+| near-cap (cap - 1 KiB) | explicit ON (cache) | 300 | 1 | 1,047,552 | 300 | 1,352,815 | 303.3 | 11332.2 |
 
 ## Notes
 
-- With cache ON, each consistent snapshot is downloaded once regardless of
-  page count; metadata `get_messages` calls remain one per page.
-- Cache OFF re-downloads the full attachment on every page.
+- With `explicit ON (cache)`, each consistent snapshot is downloaded once
+  regardless of page count; metadata `get_messages` calls remain one per page.
+- `default OFF (stateless)` re-downloads the full attachment on every page
+  and re-hashes the downloaded bytes.
 - Live Telegram transfer time, rate-limit/flood behavior, and the
   immutability of document bytes per document id remain **UNVERIFIED**
   until a separately authorized read-only staging test.
