@@ -22,6 +22,11 @@ LEGACY_APP_NAME = "hermes-telegram-observer"
 CONFIG_ENV = "HERMES_TELEGRAM_MCP_CONFIG"
 SESSION_ENV = "HERMES_TELEGRAM_MCP_SESSION"
 ENABLE_ATTACHMENT_STORE_ENV = "HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE"
+MARKDOWN_CACHE_ENV = "HERMES_TELEGRAM_MCP_MARKDOWN_CACHE"
+MARKDOWN_CACHE_TTL_ENV = "HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_TTL_S"
+MARKDOWN_CACHE_MAX_BYTES_ENV = "HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_BYTES"
+MARKDOWN_CACHE_MAX_ENTRIES_ENV = "HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_ENTRIES"
+MARKDOWN_CACHE_MAX_DOWNLOADS_ENV = "HERMES_TELEGRAM_MCP_MARKDOWN_CACHE_MAX_DOWNLOADS"
 CHAT_REQUIRED_MESSAGE = (
     "chat_id is required when multiple chats are configured; "
     "call list_hermes_telegram_chats"
@@ -44,6 +49,14 @@ MAX_ATTACHMENT_TTL_HOURS = 720
 DEFAULT_ATTACHMENT_STORE_MAX_BYTES = 64 * 1024 * 1024
 MIN_ATTACHMENT_STORE_MAX_BYTES = 1024
 MAX_ATTACHMENT_STORE_MAX_BYTES = 1024 * 1024 * 1024
+DEFAULT_MARKDOWN_CACHE_TTL_S = 120
+MAX_MARKDOWN_CACHE_TTL_S = 900
+DEFAULT_MARKDOWN_CACHE_MAX_BYTES = 8 * 1024 * 1024
+MAX_MARKDOWN_CACHE_MAX_BYTES = 64 * 1024 * 1024
+DEFAULT_MARKDOWN_CACHE_MAX_ENTRIES = 4
+MAX_MARKDOWN_CACHE_MAX_ENTRIES = 32
+DEFAULT_MARKDOWN_CACHE_MAX_DOWNLOADS = 2
+MAX_MARKDOWN_CACHE_MAX_DOWNLOADS = 8
 
 ALLOWED_KEYS = frozenset(
     {
@@ -61,6 +74,11 @@ ALLOWED_KEYS = frozenset(
         "HERMES_ATTACHMENT_TTL_HOURS",
         "HERMES_ATTACHMENT_STORE_MAX_BYTES",
         "HERMES_TELEGRAM_MCP_ENABLE_ATTACHMENT_STORE",
+        MARKDOWN_CACHE_ENV,
+        MARKDOWN_CACHE_TTL_ENV,
+        MARKDOWN_CACHE_MAX_BYTES_ENV,
+        MARKDOWN_CACHE_MAX_ENTRIES_ENV,
+        MARKDOWN_CACHE_MAX_DOWNLOADS_ENV,
     }
 )
 
@@ -86,6 +104,11 @@ class BridgeSettings:
     attachment_ttl_hours: int = DEFAULT_ATTACHMENT_TTL_HOURS
     attachment_store_max_bytes: int = DEFAULT_ATTACHMENT_STORE_MAX_BYTES
     enable_attachment_store: bool = False
+    markdown_cache_enabled: bool = True
+    markdown_cache_ttl_s: int = DEFAULT_MARKDOWN_CACHE_TTL_S
+    markdown_cache_max_bytes: int = DEFAULT_MARKDOWN_CACHE_MAX_BYTES
+    markdown_cache_max_entries: int = DEFAULT_MARKDOWN_CACHE_MAX_ENTRIES
+    markdown_cache_max_downloads: int = DEFAULT_MARKDOWN_CACHE_MAX_DOWNLOADS
 
     def can_send(self, chat_id: int) -> bool:
         """Return True only when the chat is explicitly cleared for sending.
@@ -307,6 +330,50 @@ def parse_attachment_store_max_bytes(conf: dict[str, str]) -> int:
     )
 
 
+def parse_markdown_cache_enabled(conf: dict[str, str]) -> bool:
+    """Default ON: bounded, memory-only. Explicit off values disable caching."""
+    raw = conf.get(MARKDOWN_CACHE_ENV)
+    if raw is None or not str(raw).strip():
+        return True
+    return parse_bool(raw)
+
+
+def parse_markdown_cache_ttl_s(conf: dict[str, str]) -> int:
+    return _clamped_int(
+        conf.get(MARKDOWN_CACHE_TTL_ENV),
+        DEFAULT_MARKDOWN_CACHE_TTL_S,
+        1,
+        MAX_MARKDOWN_CACHE_TTL_S,
+    )
+
+
+def parse_markdown_cache_max_bytes(conf: dict[str, str]) -> int:
+    return _clamped_int(
+        conf.get(MARKDOWN_CACHE_MAX_BYTES_ENV),
+        DEFAULT_MARKDOWN_CACHE_MAX_BYTES,
+        0,
+        MAX_MARKDOWN_CACHE_MAX_BYTES,
+    )
+
+
+def parse_markdown_cache_max_entries(conf: dict[str, str]) -> int:
+    return _clamped_int(
+        conf.get(MARKDOWN_CACHE_MAX_ENTRIES_ENV),
+        DEFAULT_MARKDOWN_CACHE_MAX_ENTRIES,
+        0,
+        MAX_MARKDOWN_CACHE_MAX_ENTRIES,
+    )
+
+
+def parse_markdown_cache_max_downloads(conf: dict[str, str]) -> int:
+    return _clamped_int(
+        conf.get(MARKDOWN_CACHE_MAX_DOWNLOADS_ENV),
+        DEFAULT_MARKDOWN_CACHE_MAX_DOWNLOADS,
+        1,
+        MAX_MARKDOWN_CACHE_MAX_DOWNLOADS,
+    )
+
+
 def attachment_store_enabled(
     environ: dict[str, str] | None = None,
     config_path: Path | None = None,
@@ -371,6 +438,11 @@ def load_settings(
         attachment_ttl_hours=parse_attachment_ttl_hours(conf),
         attachment_store_max_bytes=parse_attachment_store_max_bytes(conf),
         enable_attachment_store=parse_bool(conf.get(ENABLE_ATTACHMENT_STORE_ENV)),
+        markdown_cache_enabled=parse_markdown_cache_enabled(conf),
+        markdown_cache_ttl_s=parse_markdown_cache_ttl_s(conf),
+        markdown_cache_max_bytes=parse_markdown_cache_max_bytes(conf),
+        markdown_cache_max_entries=parse_markdown_cache_max_entries(conf),
+        markdown_cache_max_downloads=parse_markdown_cache_max_downloads(conf),
     )
 
 
