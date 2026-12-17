@@ -100,8 +100,9 @@ async def test_markdown_read_is_memory_only_and_writes_no_files(
 
 
 async def test_japanese_emoji_zwj_gapless_reassembly(
-    bridge: core.Bridge, fake
+    bridge: core.Bridge, fake, settings_box
 ) -> None:
+    settings_box.replace(markdown_cache_enabled=True)
     body = JAPANESE * 20
     payload = body.encode("utf-8")
     add_markdown(fake, MSG, payload, file_name="ノート.md")
@@ -117,8 +118,8 @@ async def test_japanese_emoji_zwj_gapless_reassembly(
     for previous, current in zip(pages, pages[1:], strict=False):
         assert current["content_offset"] == previous["next_content_offset"]
         assert previous["content_offset"] + previous["returned_chars"] == current["content_offset"]
-    # Stateless design: every page call re-downloads into memory.
-    assert fake.download_calls == [MSG] * len(pages)
+    # Snapshot cache: the unchanged attachment is downloaded once for all pages.
+    assert fake.download_calls == [MSG]
 
 
 async def test_over_2000_chars_multipage_byte_identical_reassembly(
@@ -166,7 +167,8 @@ async def test_edit_or_content_change_mid_pagination_is_stale(
     message.edit_date = None
     tampered = payload.replace(b"first", b"f1rst")
     assert len(tampered) == len(payload)
-    fake.downloads[MSG] = tampered
+    # Same filename and same size, but Telegram assigns a new document id.
+    fake.replace_document(FAKE_CHAT_A, MSG, tampered)
     with pytest.raises(core.ToolFailure) as excinfo:
         await bridge.read_markdown(
             FAKE_CHAT_A,

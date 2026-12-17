@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from mcp.server.mcpserver import MCPServer
 
-from . import __version__, compat_tools, config, ext_tools
+from . import __version__, compat_tools, config, core, ext_tools
 
 SERVER_NAME = "hermes-telegram"
 
@@ -26,11 +28,21 @@ INSTRUCTIONS = (
 )
 
 
+@asynccontextmanager
+async def lifespan(_server: MCPServer) -> AsyncIterator[None]:
+    """Shutdown hook: clear cached Markdown snapshots and cancel downloads."""
+    try:
+        yield
+    finally:
+        await core.get_bridge().aclose()
+
+
 def build_server() -> MCPServer:
     mcp = MCPServer(
         SERVER_NAME,
         version=__version__,
         instructions=INSTRUCTIONS,
+        lifespan=lifespan,
     )
     compat_tools.register(mcp)
     ext_tools.register(

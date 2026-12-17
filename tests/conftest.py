@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import itertools
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,14 @@ def isolated_legacy_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     # Also keep server tool registration isolated from any developer config.
     monkeypatch.setenv(config.CONFIG_ENV, str(tmp_path / "no-such-config.env"))
     monkeypatch.delenv(config.ENABLE_ATTACHMENT_STORE_ENV, raising=False)
+    monkeypatch.delenv(config.MARKDOWN_CACHE_ENV, raising=False)
+    for name in (
+        config.MARKDOWN_CACHE_TTL_ENV,
+        config.MARKDOWN_CACHE_MAX_BYTES_ENV,
+        config.MARKDOWN_CACHE_MAX_ENTRIES_ENV,
+        config.MARKDOWN_CACHE_MAX_DOWNLOADS_ENV,
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 class FakeButton:
@@ -67,10 +76,41 @@ class FakeMessage:
         self.photo = photo
 
 
-def make_document(file_name: str, mime: str, size: int) -> Any:
-    return SimpleNamespace(
-        mime_type=mime, size=size, attributes=[SimpleNamespace(file_name=file_name)]
+_AUTO_DOCUMENT_ID = object()
+_DOCUMENT_IDS = itertools.count(500001)
+
+
+def make_document(
+    file_name: str,
+    mime: str,
+    size: int,
+    *,
+    document_id: Any = _AUTO_DOCUMENT_ID,
+    access_hash: Any = 123456789,
+    dc_id: Any = 2,
+) -> Any:
+    document_id = (
+        next(_DOCUMENT_IDS) if document_id is _AUTO_DOCUMENT_ID else document_id
     )
+    return SimpleNamespace(
+        id=document_id,
+        access_hash=access_hash,
+        dc_id=dc_id,
+        mime_type=mime,
+        size=size,
+        attributes=[SimpleNamespace(file_name=file_name)],
+    )
+
+
+def document_file_name(document: Any) -> str:
+    for attribute in getattr(document, "attributes", []) or []:
+        file_name = getattr(attribute, "file_name", None)
+        if file_name is not None:
+            return str(file_name)
+    return ""
+
+
+_UNSET = object()
 
 
 class FakeTelegram:
@@ -78,6 +118,7 @@ class FakeTelegram:
 
     def __init__(self) -> None:
         self.now = FAKE_NOW
+        self.monotonic = 1000.0
         self.authorized = True
         self.messages_by_chat: dict[int, list[FakeMessage]] = {}
         self.entities: dict[int, Any] = {}
@@ -92,8 +133,57 @@ class FakeTelegram:
         self.call_delay = 0.0
         self.entity_calls: list[int] = []
         self.download_calls: list[int] = []
+        self.download_bytes = 0
+        self.download_delay = 0.0
+        self.active_downloads = 0
+        self.max_active_downloads = 0
         self.download_chunk_size: int | None = None
         self.next_message_id = 9000
+
+    def find(self, chat_id: int, message_id: int) -> FakeMessage:
+        for message in self.messages_by_chat.get(chat_id, []):
+            if message.id == message_id:
+                return message
+        raise KeyError((chat_id, message_id))
+
+    def replace_document(
+        self,
+        chat_id: int,
+        message_id: int,
+        payload: bytes | None = None,
+        *,
+        file_name: str | None = None,
+        mime: str | None = None,
+        document_id: Any = _AUTO_DOCUMENT_ID,
+        edit_date: Any = _UNSET,
+    ) -> FakeMessage:
+        """Replace the attachment (new document id by default), same name/size unless given."""
+        message = self.find(chat_id, message_id)
+        old = message.document
+        if payload is not None:
+            self.downloads[message_id] = payload
+        new_payload = self.downloads.get(message_id, b"")
+        name = file_name or document_file_name(old) or "notes.md"
+        mime_type = mime or getattr(old, "mime_type", None) or "text/markdown"
+        message.document = make_document(
+            name,
+            mime_type,
+            len(new_payload),
+            document_id=document_id,
+            access_hash=getattr(old, "access_hash", 123456789),
+            dc_id=getattr(old, "dc_id", 2),
+        )
+        if edit_date is not _UNSET:
+            message.edit_date = edit_date
+        return message
+
+    def delete_message(self, chat_id: int, message_id: int) -> None:
+        self.deleted_ids.add(message_id)
+
+    def remove_attachment(self, chat_id: int, message_id: int) -> FakeMessage:
+        message = self.find(chat_id, message_id)
+        message.document = None
+        return message
 
     def entity(self, peer_id: int) -> Any:
         if peer_id in self.entities:
@@ -190,23 +280,36 @@ class FakeClient:
 
     async def download_media(self, message: Any, file: Any = None) -> Any:
         self.fake.download_calls.append(message.id)
-        payload = self.fake.downloads.get(message.id, b"")
-        override = self.fake.download_override
-        if override is not None:
-            payload = override(message, payload) if callable(override) else override
-        if file is None:
-            return payload
-        if isinstance(file, (str, bytes)) or hasattr(file, "__fspath__"):
-            with open(file, "wb") as handle:
-                handle.write(payload)
+        self.fake.active_downloads += 1
+        if self.fake.active_downloads > self.fake.max_active_downloads:
+            self.fake.max_active_downloads = self.fake.active_downloads
+        try:
+            if self.fake.download_delay:
+                await asyncio.sleep(self.fake.download_delay)
+            payload = self.fake.downloads.get(message.id, b"")
+            override = self.fake.download_override
+            if override is not None:
+                payload = override(message, payload) if callable(override) else override
+            if file is None:
+                self.fake.download_bytes += len(payload)
+                return payload
+            if isinstance(file, (str, bytes)) or hasattr(file, "__fspath__"):
+                with open(file, "wb") as handle:
+                    handle.write(payload)
+                self.fake.download_bytes += len(payload)
+                return file
+            chunk_size = self.fake.download_chunk_size
+            if chunk_size:
+                for start in range(0, len(payload), chunk_size):
+                    chunk = payload[start : start + chunk_size]
+                    file.write(chunk)
+                    self.fake.download_bytes += len(chunk)
+            else:
+                file.write(payload)
+                self.fake.download_bytes += len(payload)
             return file
-        chunk_size = self.fake.download_chunk_size
-        if chunk_size:
-            for start in range(0, len(payload), chunk_size):
-                file.write(payload[start : start + chunk_size])
-        else:
-            file.write(payload)
-        return file
+        finally:
+            self.fake.active_downloads -= 1
 
 
 class FakeFactory:
@@ -266,6 +369,7 @@ def bridge(settings_box: SettingsBox, fake: FakeTelegram) -> Iterator[core.Bridg
         settings_loader=lambda: settings_box.value,
         client_factory=FakeFactory(fake),
         clock=lambda: fake.now,
+        monotonic_clock=lambda: fake.monotonic,
     )
     core.configure(instance)
     yield instance
